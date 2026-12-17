@@ -1,0 +1,210 @@
+# FraudVision AI pipeline configuration.
+# Everything environment- or business-specific lives here, not in code.
+
+catalog: fraud_detection          # overridden by the bundle variable at deploy time
+schemas:
+  bronze: bronze
+  silver: silver
+  gold: gold
+
+# ---------------------------------------------------------------- source
+source:
+  path: /Volumes/fraud_detection/raw/landing_files/    # FACT_OCS_DAILY_DATA_USAGE_<yyyymmdd>_masked.parquet
+  format: parquet                  # csv | parquet | json
+  options: {}
+  checkpoint_volume: checkpoints   # volume created in the bronze schema for Auto Loader state
+  checkpoint_path: /Volumes/fraud_detection/bronze/checkpoints/ocs_usage
+
+# Map the raw OCS columns (verified against the 2026-10-25..27 parquet files) to canonical
+# names used in code. Left = canonical (do not change), right = column in the raw feed.
+columns:
+  subscriber: calling_party_number  # pri_identity / charging_party_number are identical (masked)
+  usage_date: usage_date_key        # int yyyyMMdd
+  customer_segment: customer_segment
+  primary_offer: primary_offer_code
+  supp_offer: supplementary_offer_code
+  offer_category: offer_category    # BASE | ADDON
+  upload_bytes: up_flux             # bytes (up_flux_mb = bytes / 1024^2)
+  download_bytes: down_flux
+  free_unit_type: free_unit_type_name
+  free_unit_bytes: total_flux       # usage drawn from the free unit on this row
+# Free-unit type = first capture group of this regex on free_unit_type_name
+# (C_POP_F_100_A_DATAL_SLT_MidNightThriller -> MidNightThriller). Rows with no free unit
+# (PAY_AS_YOU_GO) get no free-unit volume.
+free_unit_type_regex: "SLT_(.*)$"
+usage_date_format: yyyyMMdd
+
+bronze:
+  # Null-typed columns in the parquet files; Delta cannot store a NullType column.
+  exclude_columns: [reserved_1, reserved_2, reserved_3, reserved_4, reserved_5]
+
+silver:
+  # Dropped from the silver clean table (duplicates of the subscriber key, or >= 99.6% null; the debit/charge/tax columns are filled
+  # only on PAY_AS_YOU_GO rows, which stay identifiable through consumption_type).
+  # reserved_1..5 (100% null) are already excluded at bronze. Every other raw column is kept.
+  drop_columns:
+    # identical to calling_party_number on every row (checked on 4,303,165 rows), so one subscriber column is enough
+    - pri_identity
+    - charging_party_number
+    - calling_vpn_top_group_number
+    - calling_vpn_group_number
+    - current_balance
+    - currency_id
+    - charged_amount
+    - debit_amount
+    - debit_from_prepaid
+    - debit_from_advance_prepaid
+    - debit_from_postpaid
+    - debit_from_advance_postpaid
+    - debit_from_credit_postpaid
+    - total_tax
+  # A column at or above this null fraction is flagged as a warning in
+  # silver.column_null_report (drift check for future feeds).
+  null_warn_fraction: 0.95
+  # Several OCS rows per customer/day are legitimate, so exact-duplicate removal is OFF
+  # by default. Enable only if the feed is known to re-deliver identical rows.
+  dedupe_exact_rows: false
+
+# ---------------------------------------------------------------- processing / cost
+processing:
+  # Each run only handles new files (silver) and new dates (gold). Scores and features are
+  # rebuilt over this trailing window, so cost stays flat as history grows.
+  rolling_window_days: 35          # must cover every day of data in the dashboard (32 days now)
+  # OPTIMIZE costs compute. Auto-compaction is already enabled on every table, so leave this
+  # off unless queries on large tables get slow.
+  optimize_after_write: false
+
+# ---------------------------------------------------------------- units
+# Reports disagree: Report 1 uses GiB, Reports 2/3 use decimal GB, and the Rule 05
+# thresholds were originally generated in GiB. Pick ONE and use it everywhere.
+volume_unit: GB                    # GB (1e9) | GiB (1024^3). GB reproduces the report numbers exactly
+
+# ---------------------------------------------------------------- rules
+thresholds:
+  # true  = spec: cohort = date x segment x primary offer x category (one-day pilot)
+  # false = production: cohort ignores date, thresholds computed over the rolling window
+  cohort_includes_date: true
+  min_cohort_size: 1000            # rules 1-4: cohorts below this are NOT scored
+  volume_percentile: 0.99          # rules 1-3 (Report 2 recommendation, was P97)
+  ratio_percentile: 0.97           # rule 4
+  percentile_accuracy: 10000       # percentile_approx accuracy
+  # Absolute minimum volumes (unit above). NOT yet calibrated -> 0 = disabled.
+  # Calibrate on 30-90 days of history and confirmed cases before production.
+  min_total_gb: 0.0
+  min_download_gb: 0.0
+  min_upload_gb: 0.0
+  ratio_min_download_mib: 1        # denominator guardrail
+  ratio_min_upload_gb: 1.0         # Report 2: removes 79% of tiny-upload alerts
+
+  free_unit:                       # rule 5
+    medium_percentile: 0.95        # weekly Medium = 7 x daily P95
+    high_percentile: 0.99          # weekly High   = 7 x daily P99
+    spike_percentile: 0.999        # single-day spike = daily P99.9
+    weekly_window_days: 7
+    base_units: [Free, MidNightThriller]   # per-type thresholds for BASE (case-insensitive)
+    # ADDON free units are summed per customer and use one combined threshold.
+
+  peer:                            # rule 6
+    percentile: 0.99
+    min_peer_size: 30
+    min_usage_gb: 1.0
+    base_multiplier: 3.0
+    addon_multiplier: 2.0
+
+  supp_count:                      # rule 7 (distinct supplementary offers per customer, category and day)
+    base_min: 3
+    addon_min: 6                   # Report 2: >=5 flags 77, documented 2 == >=6
+
+# ---------------------------------------------------------------- scoring
+scoring:
+  points:
+    # Base package hits count 30% of the old points, add-on hits 130%: high usage on an add-on
+    # is the stronger fraud signal, high usage on a base package is mostly normal.
+    r01: {base: 1.5, addon: 6.5}
+    r02: {base: 1.5, addon: 6.5}
+    r03: {base: 1.5, addon: 6.5}
+    r04: {base: 3, addon: 13}
+    r05: {base: 3, addon: 13}
+    r06: {base: 7.5, addon: 32.5}
+    r07: {base: 12, addon: 52}
+  volume_rules_cap: 19.5           # rules 1-3 measure the same behaviour
+  max_score: 100                   # the rule score never goes above this
+  # Proposed weights (docs/Rule_Weights_Proposal.md): maximum 100.
+  # The report values were rules 1-3 4/6, rule 4 8/12, rule 5 5, rule 6 20, rule 7 25 and
+  # bands 50 / 30 / 20 / 4.
+  bands:                           # lower bound of each band, checked top-down
+    critical: 60
+    high: 50
+    medium: 30
+    low: 10
+
+# ---------------------------------------------------------------- model (phase 2)
+# ======================= OLD model block (commented out) =======================
+# # Isolation Forest on BEHAVIOUR features only. Rule hits and the rule score are deliberately
+# # excluded so the model stays independent of the rules instead of copying them.
+# model:
+#   features_log:                    # heavy-tailed volumes and ratios, log1p-transformed
+#     - avg_daily_total_gb
+#     - max_daily_total_gb
+#     - std_daily_total_gb
+#     - avg_daily_upload_gb
+#     - avg_ul_dl_ratio
+#     - max_ul_dl_ratio
+#     - total_rel                    # average daily total / median of the same primary offer
+#     - max_total_rel
+#     - upload_rel
+#   features_plain:
+#     - active_days
+#     - has_zero_dl_pos_ul
+#     - n_primary_offers
+#     - max_supp_offer_count
+#     - uses_addon
+#   n_estimators: 300
+#   max_samples: 8192
+#   contamination: auto
+#   random_state: 42
+#   min_train_rows: 1000
+#   cohort_min_size: 1000            # smaller primary-offer groups fall back to the global median
+#   model_volume: models             # volume in the gold schema that stores the fitted model
+#   model_file: isolation_forest.joblib
+
+# ======================= NEW model block =======================
+# Isolation Forest on BEHAVIOUR features only. Rule hits and the rule score are deliberately
+# excluded so the model stays independent of the rules instead of copying them.
+model:
+  features_log:                    # heavy-tailed volumes and ratios, log1p-transformed
+    - avg_daily_total_gb
+    - max_daily_total_gb
+    - std_daily_total_gb
+    - avg_daily_upload_gb
+    - avg_ul_dl_ratio
+    - max_ul_dl_ratio
+    - total_rel                    # average daily total / median of the same primary offer
+    - max_total_rel
+    - upload_rel
+  features_plain:
+    - active_days
+    # - has_zero_dl_pos_ul         # removed
+    - n_primary_offers
+    - max_supp_offer_count
+    - uses_addon
+  n_estimators: 300
+  max_samples: 8192
+  contamination: auto
+  random_state: 42
+  min_train_rows: 1000
+  cohort_min_size: 1000            # smaller primary-offer groups fall back to the global median
+  model_volume: models             # volume in the gold schema that stores the fitted model
+  model_file: isolation_forest.joblib
+
+# ---------------------------------------------------------------- decision
+# One total score (0 to 1) decides: rule_weight * (rule score / 100) + model_weight * model percentile.
+# Weights and cut-offs were tested on the 25-27 Oct data; no fraud labels exist, so they are judgement.
+# BLOCK is a recommendation and always requires human approval until precision is measured.
+decision:
+  rule_weight: 0.3
+  model_weight: 0.7
+  block_score: 0.85              # total score at or above this: BLOCK (85 to 100)
+  review_score: 0.75             # total score at or above this: REVIEW (75 to 85); below 75 is NORMAL
+  model_top_pct: 0.99            # model level 2 (used for priority and the Risk analytics matrix)
+  model_high_pct: 0.95           # model level 1

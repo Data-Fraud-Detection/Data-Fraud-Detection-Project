@@ -1,0 +1,601 @@
+{
+  "datasets": [
+    {
+      "name": "usage",
+      "displayName": "Usage and cost (last 90 days)",
+      "queryLines": [
+        "SELECT u.usage_date,\n",
+        "       u.billing_origin_product AS product,\n",
+        "       u.sku_name,\n",
+        "       u.usage_unit AS unit,\n",
+        "       coalesce(u.usage_metadata.job_id, u.usage_metadata.app_id, u.usage_metadata.warehouse_id,\n",
+        "                u.usage_metadata.notebook_id, u.usage_metadata.endpoint_name, 'not attributed') AS item,\n",
+        "       CASE WHEN u.usage_metadata.job_id IS NOT NULL THEN 'Job'\n",
+        "            WHEN u.usage_metadata.app_id IS NOT NULL THEN 'App'\n",
+        "            WHEN u.usage_metadata.warehouse_id IS NOT NULL THEN 'SQL warehouse'\n",
+        "            WHEN u.usage_metadata.notebook_id IS NOT NULL THEN 'Notebook'\n",
+        "            ELSE 'Other' END AS item_type,\n",
+        "       u.usage_quantity AS units,\n",
+        "       u.usage_quantity * coalesce(p.pricing.effective_list.default, p.pricing.default) AS usd\n",
+        "FROM system.billing.usage u\n",
+        "LEFT JOIN system.billing.list_prices p\n",
+        "  ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_unit = p.usage_unit\n",
+        " AND u.usage_end_time >= p.price_start_time\n",
+        " AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)\n",
+        "WHERE u.usage_date >= date_sub(current_date(), 90)\n"
+      ]
+    },
+    {
+      "name": "by_day",
+      "displayName": "By day",
+      "queryLines": [
+        "SELECT usage_date, product, sum(units) AS units, sum(usd) AS usd FROM (SELECT u.usage_date,\n",
+        "       u.billing_origin_product AS product,\n",
+        "       u.sku_name,\n",
+        "       u.usage_unit AS unit,\n",
+        "       coalesce(u.usage_metadata.job_id, u.usage_metadata.app_id, u.usage_metadata.warehouse_id,\n",
+        "                u.usage_metadata.notebook_id, u.usage_metadata.endpoint_name, 'not attributed') AS item,\n",
+        "       CASE WHEN u.usage_metadata.job_id IS NOT NULL THEN 'Job'\n",
+        "            WHEN u.usage_metadata.app_id IS NOT NULL THEN 'App'\n",
+        "            WHEN u.usage_metadata.warehouse_id IS NOT NULL THEN 'SQL warehouse'\n",
+        "            WHEN u.usage_metadata.notebook_id IS NOT NULL THEN 'Notebook'\n",
+        "            ELSE 'Other' END AS item_type,\n",
+        "       u.usage_quantity AS units,\n",
+        "       u.usage_quantity * coalesce(p.pricing.effective_list.default, p.pricing.default) AS usd\n",
+        "FROM system.billing.usage u\n",
+        "LEFT JOIN system.billing.list_prices p\n",
+        "  ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_unit = p.usage_unit\n",
+        " AND u.usage_end_time >= p.price_start_time\n",
+        " AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)\n",
+        "WHERE u.usage_date >= date_sub(current_date(), 90)) GROUP BY ALL\n"
+      ]
+    },
+    {
+      "name": "by_item",
+      "displayName": "By item",
+      "queryLines": [
+        "SELECT item_type, item, product, unit, sum(units) AS units, round(sum(usd), 4) AS usd FROM (SELECT u.usage_date,\n",
+        "       u.billing_origin_product AS product,\n",
+        "       u.sku_name,\n",
+        "       u.usage_unit AS unit,\n",
+        "       coalesce(u.usage_metadata.job_id, u.usage_metadata.app_id, u.usage_metadata.warehouse_id,\n",
+        "                u.usage_metadata.notebook_id, u.usage_metadata.endpoint_name, 'not attributed') AS item,\n",
+        "       CASE WHEN u.usage_metadata.job_id IS NOT NULL THEN 'Job'\n",
+        "            WHEN u.usage_metadata.app_id IS NOT NULL THEN 'App'\n",
+        "            WHEN u.usage_metadata.warehouse_id IS NOT NULL THEN 'SQL warehouse'\n",
+        "            WHEN u.usage_metadata.notebook_id IS NOT NULL THEN 'Notebook'\n",
+        "            ELSE 'Other' END AS item_type,\n",
+        "       u.usage_quantity AS units,\n",
+        "       u.usage_quantity * coalesce(p.pricing.effective_list.default, p.pricing.default) AS usd\n",
+        "FROM system.billing.usage u\n",
+        "LEFT JOIN system.billing.list_prices p\n",
+        "  ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_unit = p.usage_unit\n",
+        " AND u.usage_end_time >= p.price_start_time\n",
+        " AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)\n",
+        "WHERE u.usage_date >= date_sub(current_date(), 90)) GROUP BY ALL ORDER BY usd DESC NULLS LAST, units DESC\n"
+      ]
+    },
+    {
+      "name": "by_product",
+      "displayName": "By product",
+      "queryLines": [
+        "SELECT product, unit, sum(units) AS units, sum(usd) AS usd FROM (SELECT u.usage_date,\n",
+        "       u.billing_origin_product AS product,\n",
+        "       u.sku_name,\n",
+        "       u.usage_unit AS unit,\n",
+        "       coalesce(u.usage_metadata.job_id, u.usage_metadata.app_id, u.usage_metadata.warehouse_id,\n",
+        "                u.usage_metadata.notebook_id, u.usage_metadata.endpoint_name, 'not attributed') AS item,\n",
+        "       CASE WHEN u.usage_metadata.job_id IS NOT NULL THEN 'Job'\n",
+        "            WHEN u.usage_metadata.app_id IS NOT NULL THEN 'App'\n",
+        "            WHEN u.usage_metadata.warehouse_id IS NOT NULL THEN 'SQL warehouse'\n",
+        "            WHEN u.usage_metadata.notebook_id IS NOT NULL THEN 'Notebook'\n",
+        "            ELSE 'Other' END AS item_type,\n",
+        "       u.usage_quantity AS units,\n",
+        "       u.usage_quantity * coalesce(p.pricing.effective_list.default, p.pricing.default) AS usd\n",
+        "FROM system.billing.usage u\n",
+        "LEFT JOIN system.billing.list_prices p\n",
+        "  ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_unit = p.usage_unit\n",
+        " AND u.usage_end_time >= p.price_start_time\n",
+        " AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)\n",
+        "WHERE u.usage_date >= date_sub(current_date(), 90)) GROUP BY ALL\n"
+      ]
+    },
+    {
+      "name": "totals",
+      "displayName": "Totals",
+      "queryLines": [
+        "SELECT sum(CASE WHEN unit = 'DBU' THEN units END) AS dbus, sum(usd) AS usd, count(DISTINCT usage_date) AS days FROM (SELECT u.usage_date,\n",
+        "       u.billing_origin_product AS product,\n",
+        "       u.sku_name,\n",
+        "       u.usage_unit AS unit,\n",
+        "       coalesce(u.usage_metadata.job_id, u.usage_metadata.app_id, u.usage_metadata.warehouse_id,\n",
+        "                u.usage_metadata.notebook_id, u.usage_metadata.endpoint_name, 'not attributed') AS item,\n",
+        "       CASE WHEN u.usage_metadata.job_id IS NOT NULL THEN 'Job'\n",
+        "            WHEN u.usage_metadata.app_id IS NOT NULL THEN 'App'\n",
+        "            WHEN u.usage_metadata.warehouse_id IS NOT NULL THEN 'SQL warehouse'\n",
+        "            WHEN u.usage_metadata.notebook_id IS NOT NULL THEN 'Notebook'\n",
+        "            ELSE 'Other' END AS item_type,\n",
+        "       u.usage_quantity AS units,\n",
+        "       u.usage_quantity * coalesce(p.pricing.effective_list.default, p.pricing.default) AS usd\n",
+        "FROM system.billing.usage u\n",
+        "LEFT JOIN system.billing.list_prices p\n",
+        "  ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_unit = p.usage_unit\n",
+        " AND u.usage_end_time >= p.price_start_time\n",
+        " AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)\n",
+        "WHERE u.usage_date >= date_sub(current_date(), 90))\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "cost",
+      "displayName": "Cost",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## FraudVision cost - DBUs and estimated USD (last 90 days)\n",
+                "Cost is units x list price at the time of use, so it is an estimate, not the invoice. Billing data can lag by a few hours.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "k_dbu",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "fields": [
+                    {
+                      "name": "sum(dbus)",
+                      "expression": "SUM(`dbus`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(dbus)",
+                  "displayName": "Total DBUs"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Total DBUs"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "k_usd",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "fields": [
+                    {
+                      "name": "sum(usd)",
+                      "expression": "SUM(`usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(usd)",
+                  "displayName": "Estimated cost (USD)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Estimated cost (USD)"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "k_days",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "totals",
+                  "fields": [
+                    {
+                      "name": "max(days)",
+                      "expression": "MAX(`days`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "max(days)",
+                  "displayName": "Days with usage"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Days with usage"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_day_units",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "by_day",
+                  "fields": [
+                    {
+                      "name": "daily(usage_date)",
+                      "expression": "DATE_TRUNC(\"DAY\", `usage_date`)"
+                    },
+                    {
+                      "name": "sum(units)",
+                      "expression": "SUM(`units`)"
+                    },
+                    {
+                      "name": "product",
+                      "expression": "`product`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "daily(usage_date)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "usage_date"
+                },
+                "y": {
+                  "fieldName": "sum(units)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "sum(units)"
+                },
+                "color": {
+                  "fieldName": "product",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "product"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Units per day by product"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "c_day_usd",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "by_day",
+                  "fields": [
+                    {
+                      "name": "daily(usage_date)",
+                      "expression": "DATE_TRUNC(\"DAY\", `usage_date`)"
+                    },
+                    {
+                      "name": "sum(usd)",
+                      "expression": "SUM(`usd`)"
+                    },
+                    {
+                      "name": "product",
+                      "expression": "`product`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "daily(usage_date)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "usage_date"
+                },
+                "y": {
+                  "fieldName": "sum(usd)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "sum(usd)"
+                },
+                "color": {
+                  "fieldName": "product",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "product"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Estimated USD per day by product"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "c_product",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "by_product",
+                  "fields": [
+                    {
+                      "name": "product",
+                      "expression": "`product`"
+                    },
+                    {
+                      "name": "sum(usd)",
+                      "expression": "SUM(`usd`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "product",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "product"
+                },
+                "y": {
+                  "fieldName": "sum(usd)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "sum(usd)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Estimated USD by product"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "c_type",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "by_item",
+                  "fields": [
+                    {
+                      "name": "item_type",
+                      "expression": "`item_type`"
+                    },
+                    {
+                      "name": "sum(units)",
+                      "expression": "SUM(`units`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "item_type",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "item_type"
+                },
+                "y": {
+                  "fieldName": "sum(units)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "sum(units)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Units by item type"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 11,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "t_item",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "by_item",
+                  "fields": [
+                    {
+                      "name": "item_type",
+                      "expression": "`item_type`"
+                    },
+                    {
+                      "name": "item",
+                      "expression": "`item`"
+                    },
+                    {
+                      "name": "product",
+                      "expression": "`product`"
+                    },
+                    {
+                      "name": "unit",
+                      "expression": "`unit`"
+                    },
+                    {
+                      "name": "units",
+                      "expression": "`units`"
+                    },
+                    {
+                      "name": "usd",
+                      "expression": "`usd`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "item_type",
+                    "displayName": "item_type"
+                  },
+                  {
+                    "fieldName": "item",
+                    "displayName": "item"
+                  },
+                  {
+                    "fieldName": "product",
+                    "displayName": "product"
+                  },
+                  {
+                    "fieldName": "unit",
+                    "displayName": "unit"
+                  },
+                  {
+                    "fieldName": "units",
+                    "displayName": "units"
+                  },
+                  {
+                    "fieldName": "usd",
+                    "displayName": "usd"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Cost per job, app, warehouse and notebook"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 6,
+            "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}

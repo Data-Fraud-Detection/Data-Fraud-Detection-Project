@@ -1,0 +1,21 @@
+# Databricks Apps definition. The SQL warehouse is bound as a resource named "sql-warehouse".
+# The React build is already in frontend/dist, so no build step runs on Databricks.
+command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+env:
+  - name: FV_DATA_SOURCE
+    value: databricks
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql-warehouse
+  - name: FV_CATALOG
+    value: fraud_detection
+  # Admins are always approved and can approve everyone else. Empty = no access control.
+  - name: FV_ADMINS
+    value: "aidataofficedatabricks@gmail.com"
+  # Demasking: only the people listed here can reveal numbers; every reveal is audited.
+  # Add analysts to FV_DEMASK_USERS (comma separated). Admins also see the full audit log.
+  - name: FV_DEMASK_ENABLED
+    value: "true"
+  - name: FV_DEMASK_ADMINS
+    value: "sanujidewmini29@gmail.com"
+  - name: FV_DEMASK_USERS
+    value: "aidataofficedatabricks@gmail.com"
